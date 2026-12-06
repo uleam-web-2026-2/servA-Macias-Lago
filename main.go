@@ -113,6 +113,7 @@ func main() {
 	ayudante := asistente.Nuevo(modeloIA, servicio.ListarPaquetes, cfg.TiempoIA)
 	(&transporte.Asistente{Asistente: ayudante, Limite: cfg.LimiteIA}).Rutas(r, tokens)
 	r.Handle("/mcp", herramientas.Manejador(herramientas.Nuevo(servicio), tokens))
+	(&transporte.GraphQL{Servicio: servicio}).Rutas(r, tokens)
 	r.Get("/ws", avisos.Conectar)
 
 	go cola.Escuchar(context.Background(), conexion, misiones.TemaCobroResuelto, 2*time.Second, transporte.AtenderCobros(servicio))

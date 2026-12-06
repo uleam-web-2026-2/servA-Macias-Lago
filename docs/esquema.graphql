@@ -1,0 +1,23 @@
+type ResumenEstado {
+  estado: String!
+  cantidad: Int!
+  montoTotal: Float!
+}
+
+type ResumenPagos {
+  totalPagos: Int!
+  montoTotal: Float!
+  porEstado: [ResumenEstado!]!
+}
+
+type ReportePaquete {
+  paqueteId: Int!
+  nombre: String!
+  cantidad: Int!
+  totalRecaudado: Float!
+}
+
+type Query {
+  resumenPagos: ResumenPagos!
+  pagosPorPaquete: [ReportePaquete!]!
+}

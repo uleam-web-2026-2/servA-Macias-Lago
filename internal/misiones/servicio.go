@@ -1,13 +1,17 @@
 package misiones
 
 import (
+	"context"
+	"crypto/rand"
 	"fmt"
 	"strconv"
+	"strings"
 )
 
 type Servicio struct {
 	repo   Repositorio
 	avisos Avisador
+	pagos  RepositorioPagosCola
 }
 
 func NuevoServicio(repo Repositorio) *Servicio {
@@ -16,6 +20,10 @@ func NuevoServicio(repo Repositorio) *Servicio {
 
 func (s *Servicio) AvisarCon(a Avisador) {
 	s.avisos = a
+}
+
+func (s *Servicio) CobrarCon(p RepositorioPagosCola) {
+	s.pagos = p
 }
 
 func (s *Servicio) ListarPaquetes() ([]PaqueteGemas, error) {
@@ -90,6 +98,9 @@ func (s *Servicio) BorrarPago(id uint) (int64, error) {
 }
 
 func (s *Servicio) CambiarEstadoPago(id uint, nuevoEstado string) (Pago, error) {
+	if nuevoEstado == "completado" {
+		return Pago{}, fmt.Errorf("%w: un pago queda completado solo cuando se aprueba su cobro", ErrTransicion)
+	}
 	if _, existe := siguientes[nuevoEstado]; !existe {
 		return Pago{}, fmt.Errorf("estado no permitido: %s", nuevoEstado)
 	}
@@ -112,6 +123,104 @@ func (s *Servicio) CambiarEstadoPago(id uint, nuevoEstado string) (Pago, error) 
 		})
 	}
 	return pago, nil
+}
+
+// --- Métodos de cobro por microservicio (Hito 3 - Guía 1) ---
+
+func (s *Servicio) Pagar(ctx context.Context, pagoID uint, usuarioID uint, esAdmin bool, tarjeta, cupon string) (SolicitudPago, error) {
+	pago, err := s.repo.BuscarPago(pagoID)
+	if err != nil {
+		return SolicitudPago{}, err
+	}
+	if !esAdmin && pago.UsuarioID != usuarioID {
+		return SolicitudPago{}, ErrNoEsSuya
+	}
+	if err := ValidarCambioEstado(pago.Estado, "completado"); err != nil {
+		return SolicitudPago{}, err
+	}
+	if strings.TrimSpace(tarjeta) == "" {
+		return SolicitudPago{}, fmt.Errorf("la tarjeta es obligatoria")
+	}
+
+	activo, err := s.pagos.TienePagoActivo(ctx, pagoID)
+	if err != nil {
+		return SolicitudPago{}, err
+	}
+	if activo {
+		return SolicitudPago{}, ErrPagoEnCurso
+	}
+
+	montoCentavos := int(pago.Monto * 100)
+	if montoCentavos <= 0 {
+		montoCentavos = 100
+	}
+
+	sol := SolicitudPago{
+		PagoID: pagoID,
+		Clave:  rand.Text(),
+		Monto:  montoCentavos,
+		Cupon:  strings.ToUpper(strings.TrimSpace(cupon)),
+		Estado: PagoColaPendiente,
+	}
+
+	pedido := PedidoCobro{
+		Clave:   sol.Clave,
+		PagoID:  pagoID,
+		Monto:   sol.Monto,
+		Cupon:   sol.Cupon,
+		Tarjeta: strings.TrimSpace(tarjeta),
+	}
+
+	if err := s.pagos.PedirCobro(ctx, &sol, pedido); err != nil {
+		return SolicitudPago{}, err
+	}
+	return sol, nil
+}
+
+func (s *Servicio) VerPago(ctx context.Context, pagoID uint, usuarioID uint, esAdmin bool) (SolicitudPago, error) {
+	pago, err := s.repo.BuscarPago(pagoID)
+	if err != nil {
+		return SolicitudPago{}, err
+	}
+	if !esAdmin && pago.UsuarioID != usuarioID {
+		return SolicitudPago{}, ErrNoEsSuya
+	}
+	return s.pagos.UltimoPagoDe(ctx, pagoID)
+}
+
+func (s *Servicio) ResolverPago(ctx context.Context, m CobroResuelto) error {
+	sol, cambio, err := s.pagos.ResolverSolicitud(ctx, m)
+	if err != nil || !cambio {
+		return err
+	}
+	if m.Estado == PagoColaAprobado {
+		pago, err := s.repo.BuscarPago(sol.PagoID)
+		if err != nil {
+			return err
+		}
+		if err := ValidarCambioEstado(pago.Estado, "completado"); err == nil {
+			pago.Estado = "completado"
+			if err := s.repo.GuardarPago(&pago); err != nil {
+				return err
+			}
+			if s.avisos != nil {
+				s.avisos.Enviar(strconv.Itoa(int(pago.UsuarioID)), Aviso{
+					Tipo:   "pago_aprobado",
+					ID:     pago.ID,
+					Estado: pago.Estado,
+				})
+			}
+		}
+	} else if s.avisos != nil {
+		if pago, err := s.repo.BuscarPago(sol.PagoID); err == nil {
+			s.avisos.Enviar(strconv.Itoa(int(pago.UsuarioID)), Aviso{
+				Tipo:   "pago_rechazado",
+				ID:     pago.ID,
+				Estado: pago.Estado,
+			})
+		}
+	}
+	return nil
 }
 
 // Metodos para Misiones

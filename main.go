@@ -1,9 +1,12 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"log"
+	"log/slog"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -13,17 +16,18 @@ import (
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 
+	"github.com/uleam-web-2026-2/servA-Macias-Lago/internal/cola"
 	"github.com/uleam-web-2026-2/servA-Macias-Lago/internal/config"
 	"github.com/uleam-web-2026-2/servA-Macias-Lago/internal/misiones"
 	"github.com/uleam-web-2026-2/servA-Macias-Lago/internal/sesion"
 	"github.com/uleam-web-2026-2/servA-Macias-Lago/internal/transporte"
 )
 
-// origenFront es el único front que puede leer las respuestas (CORS) y
-// abrir el WebSocket. Se escribe una vez, igual que en la barra del navegador.
 const origenFront = "http://localhost:5173"
 
 func main() {
+	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+
 	migrar := flag.Bool("migrar", false, "ejecuta migraciones y semillas")
 	flag.Parse()
 
@@ -45,9 +49,14 @@ func main() {
 			&misiones.Pago{},
 			&misiones.Factura{},
 			&misiones.ConsumoGemas{},
+			&misiones.SolicitudPago{},
 			&sesion.Usuario{},
 		); err != nil {
 			log.Fatal("no se pudo migrar: ", err)
+		}
+
+		if err := prepararColaSQL(db); err != nil {
+			log.Fatal("no se pudo preparar esquema cola: ", err)
 		}
 
 		misiones.Sembrar(db)
@@ -66,13 +75,17 @@ func main() {
 		AllowedHeaders: []string{"Authorization", "Content-Type"},
 		MaxAge:         300,
 	}))
-	r.Use(middleware.ClientIPFromRemoteAddr) // anota la IP del cliente
+	r.Use(middleware.ClientIPFromRemoteAddr)
 	r.Use(middleware.Logger)
 	r.Use(middleware.Recoverer)
 
+	r.Get("/salud", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	})
+
 	tokens := sesion.NuevosTokens(cfg.ClaveFirma)
 	login := &sesion.Manejador{DB: db, Tokens: tokens}
-	// Pública, pero con límite: 5 intentos por minuto por IP. El sexto, 429.
 	r.With(httprate.LimitBy(5, time.Minute, porIP)).Post("/login", login.Login)
 
 	conexion, err := db.DB()
@@ -83,13 +96,16 @@ func main() {
 	repoGorm := misiones.NuevoAlmacenGorm(db)
 	repo := misiones.NuevoMisionesSqlc(repoGorm, conexion)
 	servicio := misiones.NuevoServicio(repo)
+	servicio.CobrarCon(&misiones.PagosAlmacen{DB: db})
 
-	// Los avisos: el servicio avisa al dueño cuando cambia su pago.
 	avisos := transporte.NuevosAvisos(tokens, origenFront)
 	servicio.AvisarCon(avisos)
 
 	(&misiones.Manejador{Servicio: servicio}).Rutas(r, tokens)
-	r.Get("/ws", avisos.Conectar) // fuera del guardia: el token va en la dirección
+	(&transporte.PagosHTTP{Servicio: servicio}).Rutas(r, tokens.Autenticar)
+	r.Get("/ws", avisos.Conectar)
+
+	go cola.Escuchar(context.Background(), conexion, misiones.TemaCobroResuelto, 2*time.Second, transporte.AtenderCobros(servicio))
 
 	servidor := &http.Server{
 		Addr:         ":" + cfg.Puerto,
@@ -102,9 +118,23 @@ func main() {
 	log.Fatal(servidor.ListenAndServe())
 }
 
-// porIP dice a quién se le cuenta cada petición: a la IP que anotó
-// ClientIPFromRemoteAddr, la de la conexión. No se lee ninguna cabecera
-// que el cliente pueda escribir.
+func prepararColaSQL(db *gorm.DB) error {
+	sqlStmt := `
+CREATE SCHEMA IF NOT EXISTS cola;
+CREATE TABLE IF NOT EXISTS cola.mensajes (
+	id BIGSERIAL PRIMARY KEY,
+	tema TEXT NOT NULL,
+	cuerpo TEXT NOT NULL,
+	creado_en TIMESTAMPTZ NOT NULL DEFAULT now(),
+	procesado_en TIMESTAMPTZ
+);
+GRANT USAGE ON SCHEMA cola TO postgres, pagos_cola;
+GRANT SELECT, INSERT, UPDATE ON TABLE cola.mensajes TO postgres, pagos_cola;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA cola TO postgres, pagos_cola;
+`
+	return db.Exec(sqlStmt).Error
+}
+
 func porIP(r *http.Request) (string, error) {
 	ip := middleware.GetClientIP(r.Context())
 	return httprate.CanonicalizeIP(ip), nil

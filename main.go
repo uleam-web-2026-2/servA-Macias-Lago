@@ -16,9 +16,11 @@ import (
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 
+	"github.com/uleam-web-2026-2/servA-Macias-Lago/internal/asistente"
 	"github.com/uleam-web-2026-2/servA-Macias-Lago/internal/cola"
 	"github.com/uleam-web-2026-2/servA-Macias-Lago/internal/config"
 	"github.com/uleam-web-2026-2/servA-Macias-Lago/internal/misiones"
+	"github.com/uleam-web-2026-2/servA-Macias-Lago/internal/modelos"
 	"github.com/uleam-web-2026-2/servA-Macias-Lago/internal/sesion"
 	"github.com/uleam-web-2026-2/servA-Macias-Lago/internal/transporte"
 )
@@ -103,6 +105,12 @@ func main() {
 
 	(&misiones.Manejador{Servicio: servicio}).Rutas(r, tokens)
 	(&transporte.PagosHTTP{Servicio: servicio}).Rutas(r, tokens.Autenticar)
+	modeloIA, err := modelos.Elegir(os.Getenv)
+	if err != nil {
+		log.Fatal("configuración IA: ", err)
+	}
+	ayudante := asistente.Nuevo(modeloIA, servicio.ListarPaquetes, cfg.TiempoIA)
+	(&transporte.Asistente{Asistente: ayudante, Limite: cfg.LimiteIA}).Rutas(r, tokens)
 	r.Get("/ws", avisos.Conectar)
 
 	go cola.Escuchar(context.Background(), conexion, misiones.TemaCobroResuelto, 2*time.Second, transporte.AtenderCobros(servicio))

@@ -14,6 +14,8 @@ type Config struct {
 	Puerto       string
 	TiempoEspera time.Duration
 	ClaveFirma   string
+	TiempoIA     time.Duration
+	LimiteIA     int
 }
 
 func Cargar() (Config, error) {
@@ -45,6 +47,15 @@ func Cargar() (Config, error) {
 		return c, fmt.Errorf("TIEMPO_ESPERA_SEGUNDOS debe ser un entero mayor que cero, llegó %q", segundos)
 	}
 	c.TiempoEspera = time.Duration(n) * time.Second
-
+	c.TiempoIA = c.TiempoEspera - time.Second
+	if c.TiempoIA < time.Second {
+		c.TiempoIA = time.Second
+	}
+	c.LimiteIA = 10
+	if v := os.Getenv("LIMITE_IA_POR_HORA"); v != "" {
+		if c.LimiteIA, err = strconv.Atoi(v); err != nil || c.LimiteIA < 1 || c.LimiteIA > 20 {
+			return c, fmt.Errorf("LIMITE_IA_POR_HORA debe ser un entero de 1 a 20, llegó %q", v)
+		}
+	}
 	return c, nil
 }

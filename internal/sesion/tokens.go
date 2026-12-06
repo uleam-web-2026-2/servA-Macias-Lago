@@ -23,6 +23,8 @@ type Sesion struct {
 	Rol       string
 }
 
+func (s Sesion) Administra() bool { return s.Rol == RolAdmin }
+
 // datos es lo que viaja dentro del token. Cualquiera puede leerlo:
 // va codificado, no cifrado. Lo que nadie puede hacer es cambiarlo.
 type datos struct {

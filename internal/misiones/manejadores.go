@@ -55,8 +55,12 @@ func (m *Manejador) cambiarEstado(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	pago, err := m.Servicio.CambiarEstadoPago(id, pedido.Estado)
+	pago, err := m.Servicio.CambiarEstadoPagoPor(quienDe(r), id, pedido.Estado)
 	if err != nil {
+		if errors.Is(err, ErrSinPermiso) || errors.Is(err, ErrNoEsSuya) {
+			respuesta.Error(w, http.StatusForbidden, err.Error())
+			return
+		}
 		if errors.Is(err, ErrNoExiste) || errors.Is(err, gorm.ErrRecordNotFound) {
 			respuesta.Error(w, http.StatusNotFound, "no existe el pago")
 			return
@@ -89,7 +93,7 @@ func (m *Manejador) crearPago(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	creado, err := m.Servicio.CrearPago(s.UsuarioID, pedido)
+	creado, err := m.Servicio.CrearPagoPor(quienDe(r), pedido)
 	if err != nil {
 		respuesta.Error(w, http.StatusUnprocessableEntity, err.Error())
 		return
@@ -99,7 +103,7 @@ func (m *Manejador) crearPago(w http.ResponseWriter, r *http.Request) {
 
 func (m *Manejador) listarPagos(w http.ResponseWriter, r *http.Request) {
 	estado := r.URL.Query().Get("estado")
-	pagos, err := m.Servicio.ListarPagos(estado)
+	pagos, err := m.Servicio.ListarPagosPara(quienDe(r), estado)
 	if err != nil {
 		respuesta.Error(w, http.StatusInternalServerError, "Error al consultar los pagos")
 		return
@@ -133,8 +137,12 @@ func (m *Manejador) verPago(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	pago, err := m.Servicio.BuscarPago(id)
+	pago, err := m.Servicio.VerPagoPara(quienDe(r), id)
 	if err != nil {
+		if errors.Is(err, ErrNoEsSuya) || errors.Is(err, ErrSinPermiso) {
+			respuesta.Error(w, http.StatusForbidden, "este pago no pertenece al usuario")
+			return
+		}
 		if errors.Is(err, ErrNoExiste) || errors.Is(err, gorm.ErrRecordNotFound) {
 			respuesta.Error(w, http.StatusNotFound, "Pago no encontrado")
 			return
@@ -277,4 +285,8 @@ func leerID(w http.ResponseWriter, r *http.Request) (uint, bool) {
 		return 0, false
 	}
 	return uint(n), true
+}
+func quienDe(r *http.Request) Quien {
+	s, _ := sesion.De(r)
+	return Quien{UsuarioID: s.UsuarioID, Nombre: s.Nombre, Administra: s.Administra()}
 }

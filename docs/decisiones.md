@@ -85,3 +85,43 @@ Las tablas las crea y modifica el usuario **`postgres`** (dueño del esquema) ú
 
 ### D7 · Lo que esto no frena
 Si quedara una inyección SQL en la API, un atacante usando `api_doublelevel` **ya no** podría borrar tablas (`DROP TABLE`), alterar esquemas (`ALTER TABLE`), crear superusuarios ni leer otras bases del servidor. Sin embargo, **todavía podría** leer datos sensibles de las tablas donde tiene `SELECT` (como los hashes en `cuentas` o los pagos de otros usuarios) y modificar o borrar filas en `pagos` y `misions`, por lo que las consultas parametrizadas siguen siendo indispensables.
+## Hito 3
+
+### 1. Broker o tabla de pendientes para la cola
+**Qué elegimos:** Tabla de pendientes `cola.mensajes` en PostgreSQL usando `FOR UPDATE SKIP LOCKED`.
+**Qué descartamos:** RabbitMQ, Redis Streams y NATS.
+**Por qué:** Permite insertar la solicitud de pago y el mensaje `cobro_pedido` dentro de la misma transacción SQL de la API, sin añadir otro servicio externo que desplegar ni depender de planes gratuitos adicionales.
+
+### 2. Cómo evitan cobrar dos veces
+**Qué elegimos:** Una clave de idempotencia única (`clave`) generada por la API con `crypto/rand.Text()` y guardada como `PRIMARY KEY` en la tabla `cobros` del microservicio `pagos` usando `INSERT ... ON CONFLICT (clave) DO NOTHING`.
+**Qué descartamos:** Verificar con un `SELECT` previo desde Go si el cobro ya existía.
+**Por qué:** La restricción `PRIMARY KEY` en PostgreSQL garantiza atomicidad incluso si dos instancias de `pagos` leen el mismo mensaje al mismo tiempo.
+
+### 3. WebSocket frente a SSE y sondeo
+**Qué elegimos:** WebSocket (`/ws?token=...`) con `github.com/coder/websocket`.
+**Qué descartamos:** Sondeo periódico (`setInterval` con `fetch`) y Server-Sent Events (SSE).
+**Por qué:** Permite entregar avisos instantáneos (`estado_cambiado`, `pago_aprobado`, `pago_rechazado`) apenas el administrador o el microservicio de pagos actualizan un registro, sin sobrecargar la API con peticiones repetidas.
+
+### 4. Por qué los reportes van por GraphQL y el resto por REST
+**Qué elegimos:** Un endpoint `/graphql` exclusivo para reportes administrativos (`resumenPagos` y `pagosPorPaquete`) con límite de profundidad 5, manteniendo el CRUD y pagos en REST.
+**Qué descartamos:** Migrar toda la API a GraphQL o crear múltiples endpoints REST rígidos para cada resumen.
+**Por qué:** Los reportes combinan métricas agregadas de pagos y paquetes que el cliente puede pedir en una sola consulta flexible, mientras que las operaciones transaccionales se benefician de los códigos HTTP y caché de REST.
+
+### 5. La plataforma del cliente
+**Qué elegimos:** Aplicación web en React + Vite (`cliente/`).
+**Qué descartamos:** Aplicación móvil nativa (Android/iOS).
+**Por qué:** Permite que cualquier persona que llegue desde el enlace de la red social (`?ref=...`) abra el producto de inmediato en el navegador de su teléfono o computadora sin instalar un APK.
+
+### 6. Qué cambiaron por las pruebas con usuarios que no habrían visto solos
+**Qué cambiamos:** Mejoramos los mensajes de error de validación y estados de pago en la API y el cliente para que expliquen claramente cuándo un pago está pendiente de verificación o cuándo una transición no está permitida.
+**Por qué:** Los usuarios externos no entendían códigos técnicos como `409` o `422` sin un texto claro en lenguaje cotidiano.
+
+### 7. Los dos proveedores de IA y cómo se cambia de uno a otro
+**Qué elegimos:** Google Gemini y Groq, detrás de la interfaz `asistente.Modelo` y seleccionados con la variable de entorno `PROVEEDOR_IA` (`gemini` o `groq`).
+**Qué descartamos:** Llamar al SDK de un proveedor directamente desde el manejador HTTP o desde el cliente.
+**Por qué:** Mantiene las claves seguras en el servidor y permite cambiar de proveedor cambiando solo una variable de entorno sin tocar la lógica del negocio.
+
+### 8. Qué herramientas expone el servidor MCP y cuáles dejaron fuera, y por qué
+**Qué elegimos:** Exponer `mis_pagos`, `ver_pago`, `crear_pago` y `cambiar_estado_pago` en `/mcp`, delegando las reglas de permisos al servicio con `misiones.Quien`.
+**Qué descartamos:** Exponer `borrar_pago` y `pagar` (cobro con tarjeta).
+**Por qué:** Borrar no se deshace si el asistente malinterpreta una orden, y los datos de tarjeta no deben pasar por un asistente de IA externo.

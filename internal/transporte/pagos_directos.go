@@ -20,6 +20,7 @@ type PagosDirectosHTTP struct {
 func (h *PagosDirectosHTTP) Rutas(r chi.Router, tokens *sesion.Tokens) {
 	conSesion := r.With(tokens.Autenticar)
 	conSesion.Post("/pagos/{id}/efectivo", h.pagarEfectivo)
+	conSesion.Post("/pagos/{id}/deuna", h.pagarDeUna)
 	conSesion.Post("/pagos/{id}/confirmar", h.confirmar)
 }
 
@@ -35,6 +36,20 @@ func (h *PagosDirectosHTTP) pagarEfectivo(w http.ResponseWriter, r *http.Request
 		return
 	}
 	pd, err := h.Servicio.PagarEnEfectivo(quienDirecto(r), uint(id))
+	if err != nil {
+		responderErrorDirecto(w, err)
+		return
+	}
+	respuesta.JSON(w, http.StatusCreated, pd)
+}
+
+func (h *PagosDirectosHTTP) pagarDeUna(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseUint(chi.URLParam(r, "id"), 10, 64)
+	if err != nil || id == 0 {
+		respuesta.Error(w, http.StatusBadRequest, "id de pago invalido")
+		return
+	}
+	pd, err := h.Servicio.PagarConDeUna(quienDirecto(r), uint(id))
 	if err != nil {
 		responderErrorDirecto(w, err)
 		return

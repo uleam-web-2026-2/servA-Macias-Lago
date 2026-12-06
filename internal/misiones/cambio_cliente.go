@@ -190,3 +190,13 @@ func (s *Servicio) anularPagosPorConfirmar(pagoID uint) {
 		_ = s.directos.GuardarPagoDirecto(&pd)
 	}
 }
+func (s *Servicio) PagarConDeUna(q Quien, pagoID uint) (PagoDirecto, error) {
+	return s.iniciarPagoDirecto(q, pagoID, MedioDeUna, 24*time.Hour)
+}
+
+func (s *Servicio) ListarPagosDirectos() ([]PagoDirecto, error) {
+	if s.directos == nil {
+		return nil, nil
+	}
+	return s.directos.ListarPagosDirectos()
+}

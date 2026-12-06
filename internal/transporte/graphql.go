@@ -102,10 +102,46 @@ func (g *GraphQL) atender(w http.ResponseWriter, r *http.Request) {
 		for _, v := range porEstado {
 			listaEstados = append(listaEstados, v)
 		}
+
+		directos, _ := g.Servicio.ListarPagosDirectos()
+		medioPorPago := map[uint]string{}
+		for _, d := range directos {
+			if d.Estado == misiones.DirectoConfirmado {
+				medioPorPago[d.PagoID] = d.Medio
+			}
+		}
+		porMedio := map[string]*struct {
+			Medio      string  `json:"medio"`
+			Cantidad   int     `json:"cantidad"`
+			MontoTotal float64 `json:"montoTotal"`
+		}{}
+		for _, p := range pagos {
+			medio := medioPorPago[p.ID]
+			if medio == "" {
+				medio = misiones.MedioTarjeta
+			}
+			item, ok := porMedio[medio]
+			if !ok {
+				item = &struct {
+					Medio      string  `json:"medio"`
+					Cantidad   int     `json:"cantidad"`
+					MontoTotal float64 `json:"montoTotal"`
+				}{Medio: medio}
+				porMedio[medio] = item
+			}
+			item.Cantidad++
+			item.MontoTotal += p.Monto
+		}
+		listaMedios := make([]any, 0, len(porMedio))
+		for _, v := range porMedio {
+			listaMedios = append(listaMedios, v)
+		}
+
 		data["resumenPagos"] = map[string]any{
 			"totalPagos": len(pagos),
 			"montoTotal": totalMonto,
 			"porEstado":  listaEstados,
+			"porMedio":   listaMedios,
 		}
 	}
 

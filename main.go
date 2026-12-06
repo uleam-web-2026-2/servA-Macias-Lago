@@ -46,6 +46,7 @@ func main() {
 
 	if *migrar {
 		if err := db.AutoMigrate(
+			&misiones.PagoDirecto{},
 			&misiones.Usuario{},
 			&misiones.Mision{},
 			&misiones.PaqueteGemas{},
@@ -100,12 +101,14 @@ func main() {
 	repo := misiones.NuevoMisionesSqlc(repoGorm, conexion)
 	servicio := misiones.NuevoServicio(repo)
 	servicio.CobrarCon(&misiones.PagosAlmacen{DB: db})
+	servicio.ConPagosDirectos(&misiones.PagosDirectosAlmacen{DB: db})
 
 	avisos := transporte.NuevosAvisos(tokens, origenFront)
 	servicio.AvisarCon(avisos)
 
 	(&misiones.Manejador{Servicio: servicio}).Rutas(r, tokens)
 	(&transporte.PagosHTTP{Servicio: servicio}).Rutas(r, tokens.Autenticar)
+	(&transporte.PagosDirectosHTTP{Servicio: servicio}).Rutas(r, tokens)
 	modeloIA, err := modelos.Elegir(os.Getenv)
 	if err != nil {
 		log.Fatal("configuración IA: ", err)

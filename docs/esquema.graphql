@@ -4,10 +4,17 @@ type ResumenEstado {
   montoTotal: Float!
 }
 
+type ResumenMedio {
+  medio: String!
+  cantidad: Int!
+  montoTotal: Float!
+}
+
 type ResumenPagos {
   totalPagos: Int!
   montoTotal: Float!
   porEstado: [ResumenEstado!]!
+  porMedio: [ResumenMedio!]!
 }
 
 type ReportePaquete {

@@ -6,12 +6,15 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type Servicio struct {
-	repo   Repositorio
-	avisos Avisador
-	pagos  RepositorioPagosCola
+	repo     Repositorio
+	avisos   Avisador
+	pagos    RepositorioPagosCola
+	directos RepositorioPagosDirectos
+	reloj    func() time.Time
 }
 
 func NuevoServicio(repo Repositorio) *Servicio {
@@ -114,6 +117,9 @@ func (s *Servicio) CambiarEstadoPago(id uint, nuevoEstado string) (Pago, error) 
 	pago.Estado = nuevoEstado
 	if err := s.repo.GuardarPago(&pago); err != nil {
 		return Pago{}, err
+	}
+	if pago.Estado == "rechazado" {
+		s.anularPagosPorConfirmar(pago.ID)
 	}
 	if s.avisos != nil {
 		s.avisos.Enviar(strconv.Itoa(int(pago.UsuarioID)), Aviso{

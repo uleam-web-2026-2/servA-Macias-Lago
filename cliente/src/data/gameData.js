@@ -1,5 +1,18 @@
 export const STORAGE_KEY = 'doublelevel_prototype_v1';
 
+export function generateSecureChildCode() {
+  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const block = (len) => {
+    let out = '';
+    for (let i = 0; i < len; i++) {
+      const idx = Math.floor(Math.random() * chars.length);
+      out += chars[idx];
+    }
+    return out;
+  };
+  return `DL-${block(4)}-${block(4)}-${block(4)}`;
+}
+
 export const TIME_PALETTES = {
   morning: {
     label: 'MAÑANA',
@@ -153,7 +166,10 @@ export const DEFAULT_STATE = {
   pendingCode: '',
   foundFrom: '',
   purpose: '',
-  familyLinkCode: 'DL-4829',
+  hasCharacter: false,
+  familyLinkCode: generateSecureChildCode(),
+  children: [],
+  activeChildId: null,
   childHasCharacter: false,
   activeRole: null,
   xp: 0,

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   BOY_HAIRSTYLES,
+  DEFAULT_STATE,
   GIRL_HAIRSTYLES,
   TIME_PALETTES,
   getTimeSlotFromHour
@@ -22,9 +23,43 @@ function getHairstylesForGender(gender) {
   return gender === 'girl' ? GIRL_HAIRSTYLES : BOY_HAIRSTYLES;
 }
 
+function buildSafeCharacter(rawChar) {
+  const baseChar = DEFAULT_STATE.character;
+  const c = rawChar && typeof rawChar === 'object' ? rawChar : {};
+  const gender = c.gender === 'girl' ? 'girl' : 'boy';
+  const list = getHairstylesForGender(gender);
+  const validHair = list.some((h) => h.id === c.hairStyle) ? c.hairStyle : list[0].id;
+
+  return {
+    ...baseChar,
+    ...c,
+    name: typeof c.name === 'string' ? c.name : '',
+    gender,
+    hairStyle: validHair,
+    skin: c.skin || baseChar.skin,
+    hairColor: c.hairColor || baseChar.hairColor,
+    hairLabel: c.hairLabel || baseChar.hairLabel,
+    eyeColor: c.eyeColor || baseChar.eyeColor,
+    eyeLabel: c.eyeLabel || baseChar.eyeLabel,
+    accessory: c.accessory || 'none'
+  };
+}
+
+function buildSafeEquipped(rawEquipped) {
+  const baseEq = DEFAULT_STATE.equipped;
+  const eq = rawEquipped && typeof rawEquipped === 'object' ? rawEquipped : {};
+  return {
+    ...baseEq,
+    ...eq
+  };
+}
+
 export default function LandingPage({
   appState,
   updateState,
+  getSavedProfileForEmail,
+  findChildByInviteCode,
+  onResetProgress,
   banner,
   onShowBanner,
   onHideBanner,
@@ -39,7 +74,7 @@ export default function LandingPage({
 }) {
   const [now, setNow] = useState(() => new Date());
 
-  const [regEmail, setRegEmail] = useState(appState.email || '');
+  const [regEmail, setRegEmail] = useState(appState?.email || '');
   const [regPassword, setRegPassword] = useState('');
   const [verificationOpen, setVerificationOpen] = useState(false);
   const [verificationInput, setVerificationInput] = useState('');
@@ -47,9 +82,9 @@ export default function LandingPage({
   const [verifyingCode, setVerifyingCode] = useState(false);
 
   const [loginRoute, setLoginRoute] = useState('player');
-  const [loginEmail, setLoginEmail] = useState(appState.email || '');
+  const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
-  const [loginFamilyCode, setLoginFamilyCode] = useState(appState.familyLinkCode || 'DL-4829');
+  const [childInviteInput, setChildInviteInput] = useState('');
 
   const chestRef = useRef(null);
   const ladderRef = useRef(null);
@@ -75,7 +110,7 @@ export default function LandingPage({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [adminModalOpen, onOpenAdminModal, onCloseAdminModal]);
 
-  const isBoardView = appState.view === 'board' && Boolean(appState.activeRole);
+  const isBoardView = appState?.view === 'board' && Boolean(appState?.activeRole);
 
   useEffect(() => {
     if (isBoardView) return;
@@ -132,6 +167,23 @@ export default function LandingPage({
 
   const slot = TIME_PALETTES[getTimeSlotFromHour(now.getHours())];
   const formattedTime = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+  const safeCharacter = buildSafeCharacter(appState?.character);
+  const safeEquipped = buildSafeEquipped(appState?.equipped);
+
+  const updateCharacterField = (patchOrFn) => {
+    updateState((prev) => {
+      const currentChar = buildSafeCharacter(prev?.character);
+      const nextPatch = typeof patchOrFn === 'function' ? patchOrFn(currentChar) : patchOrFn;
+      return {
+        ...prev,
+        character: buildSafeCharacter({
+          ...currentChar,
+          ...nextPatch
+        })
+      };
+    });
+  };
 
   const handleSendCode = async () => {
     const cleanMail = regEmail.trim();
@@ -213,7 +265,10 @@ export default function LandingPage({
     helper.select();
     document.execCommand('copy');
     document.body.removeChild(helper);
-    onShowBanner(`Código único ${appState.familyLinkCode} copiado.`);
+    onShowBanner('Código copiado exitosamente.');
+    if (typeof onToast === 'function') {
+      onToast('CÓDIGO COPIADO EXITOSAMENTE');
+    }
   };
 
   const handleCompleteRegister = () => {
@@ -221,70 +276,166 @@ export default function LandingPage({
       onShowBanner('Elige una de las dos opciones de uso para completar el registro.', true);
       return;
     }
-    setLoginEmail(appState.email);
-    setLoginFamilyCode(appState.familyLinkCode);
+    setLoginEmail('');
+    setLoginPassword('');
+    setChildInviteInput('');
     updateState((prev) => ({ ...prev, view: 'login' }));
     if (appState.purpose === 'parent') {
       onShowBanner(
-        `Registro listo. Código único familiar: ${appState.familyLinkCode}. Inicia sesión como Padre de Familia o como Hijo/a con el código.`
+        'Registro listo. Inicia sesión como Padre de Familia para crear perfiles de tus hijos y generar sus códigos de acceso.'
       );
     } else {
-      onShowBanner('Registro listo. Inicia sesión como Jugador o Hijo/a para crear tu personaje como primer paso.');
+      onShowBanner('Registro listo. Inicia sesión como Jugador para crear tu personaje y empezar.');
     }
   };
 
+  const handleChildCodeLogin = () => {
+    const cleanCode = childInviteInput.trim().toUpperCase();
+    if (!cleanCode || cleanCode.length < 10) {
+      onShowBanner('Ingresa el código largo de acceso que te dio tu padre o madre.', true);
+      return;
+    }
+
+    const found =
+      typeof findChildByInviteCode === 'function' ? findChildByInviteCode(cleanCode) : null;
+
+    if (!found || !found.child) {
+      onShowBanner('Código de hijo inválido o no encontrado. Verifica el código con tu padre o madre.', true);
+      return;
+    }
+
+    onHideBanner();
+    const child = found.child;
+    const alreadyCreatedByChild = Boolean(child.hasCharacter);
+
+    const freshChildChar = buildSafeCharacter(
+      alreadyCreatedByChild
+        ? child.character
+        : {
+            ...child.character,
+            name: ''
+          }
+    );
+
+    updateState((prev) => ({
+      ...prev,
+      activeRole: 'child',
+      activeChildId: child.id,
+      childHasCharacter: alreadyCreatedByChild,
+      hasCharacter: alreadyCreatedByChild,
+      character: freshChildChar,
+      xp: child.xp,
+      level: child.level,
+      gold: child.gold,
+      hp: child.hp,
+      maxHp: child.maxHp,
+      bossIndex: child.bossIndex,
+      bossHp: child.bossHp,
+      ownedItems: [...(child.ownedItems || [])],
+      equipped: buildSafeEquipped(child.equipped),
+      cabinDecor: [...(child.cabinDecor || [])],
+      tasks: JSON.parse(JSON.stringify(child.tasks || [])),
+      view: alreadyCreatedByChild ? 'board' : 'character'
+    }));
+    setChildInviteInput('');
+  };
+
   const handleLoginSubmit = () => {
+    if (loginRoute === 'child') {
+      handleChildCodeLogin();
+      return;
+    }
+
     const cleanMail = loginEmail.trim();
+    const normalizedMail = cleanMail.toLowerCase();
     if (!validateEmailFormat(cleanMail) || loginPassword.length < 6) {
       onShowBanner('Escribe un correo válido y una contraseña de al menos 6 caracteres.', true);
       return;
     }
-    if (appState.email && appState.password) {
-      const okCreds =
-        cleanMail.toLowerCase() === appState.email.trim().toLowerCase() &&
-        loginPassword === appState.password;
-      if (!okCreds) {
-        onShowBanner('Escribe un correo válido y una contraseña de al menos 6 caracteres.', true);
-        return;
-      }
+
+    const savedProfile =
+      typeof getSavedProfileForEmail === 'function'
+        ? getSavedProfileForEmail(normalizedMail)
+        : null;
+
+    if (savedProfile && savedProfile.password && loginPassword !== savedProfile.password) {
+      onShowBanner('La contraseña no coincide con la registrada para este correo.', true);
+      return;
+    }
+
+    if (
+      !savedProfile &&
+      appState.email &&
+      appState.password &&
+      normalizedMail === appState.email.trim().toLowerCase() &&
+      loginPassword !== appState.password
+    ) {
+      onShowBanner('La contraseña no coincide con la registrada para este correo.', true);
+      return;
     }
 
     onHideBanner();
 
+    const baseProfile = savedProfile
+      ? {
+          ...savedProfile,
+          email: cleanMail,
+          password: loginPassword || savedProfile.password
+        }
+      : {
+          ...appState,
+          email: cleanMail,
+          password: loginPassword,
+          children: [],
+          activeChildId: null,
+          parentPlayer: undefined,
+          hasCharacter: false,
+          character: buildSafeCharacter({
+            ...appState.character,
+            name: ''
+          })
+        };
+
     if (loginRoute === 'parent') {
-      updateState((prev) => ({
-        ...prev,
+      updateState({
+        ...baseProfile,
         activeRole: 'parent',
-        email: cleanMail,
         view: 'board'
-      }));
+      });
       return;
     }
 
-    const code = loginFamilyCode.trim().toUpperCase();
-    if (code) {
-      if (code !== appState.familyLinkCode.toUpperCase()) {
-        onShowBanner(
-          `El código "${code}" no coincide con el código familiar único (${appState.familyLinkCode}).`,
-          true
-        );
-        return;
-      }
-      updateState((prev) => ({
-        ...prev,
-        activeRole: 'child',
-        email: cleanMail,
-        familyLinkCode: code,
-        view: 'character'
-      }));
-    } else {
-      updateState((prev) => ({
-        ...prev,
-        activeRole: 'normal',
-        email: cleanMail,
-        view: 'character'
-      }));
-    }
+    const parentSheet = baseProfile.parentPlayer || baseProfile;
+    const charName = (
+      parentSheet.character && parentSheet.character.name ? parentSheet.character.name : ''
+    ).trim();
+    const alreadyHasChar = Boolean(parentSheet.hasCharacter || charName);
+
+    updateState({
+      ...baseProfile,
+      activeRole: 'normal',
+      hasCharacter: alreadyHasChar,
+      character: buildSafeCharacter(
+        alreadyHasChar
+          ? parentSheet.character
+          : {
+              ...parentSheet.character,
+              name: ''
+            }
+      ),
+      xp: parentSheet.xp,
+      level: parentSheet.level,
+      gold: parentSheet.gold,
+      hp: parentSheet.hp,
+      maxHp: parentSheet.maxHp,
+      bossIndex: parentSheet.bossIndex,
+      bossHp: parentSheet.bossHp,
+      ownedItems: [...(parentSheet.ownedItems || [])],
+      equipped: buildSafeEquipped(parentSheet.equipped),
+      cabinDecor: [...(parentSheet.cabinDecor || [])],
+      tasks: JSON.parse(JSON.stringify(parentSheet.tasks || [])),
+      view: alreadyHasChar ? 'board' : 'character'
+    });
   };
 
   const isNameTaken = (nameCandidate) => {
@@ -302,10 +453,10 @@ export default function LandingPage({
     return `${cleanBase}${Math.floor(100 + Math.random() * 899)}`;
   };
 
-  const charNameTrimmed = (appState.character.name || '').trim();
+  const charNameTrimmed = (safeCharacter.name || '').trim();
   const charNameConflict = charNameTrimmed ? isNameTaken(charNameTrimmed) : false;
-  const hairList = getHairstylesForGender(appState.character.gender);
-  const activeHairObj = hairList.find((h) => h.id === appState.character.hairStyle) || hairList[0];
+  const hairList = getHairstylesForGender(safeCharacter.gender);
+  const activeHairObj = hairList.find((h) => h.id === safeCharacter.hairStyle) || hairList[0];
 
   const handleConfirmCharacter = () => {
     if (!charNameTrimmed) {
@@ -319,16 +470,35 @@ export default function LandingPage({
 
     onHideBanner();
     updateState((prev) => {
-      const existsInTaken = prev.takenNames.some(
+      const prevTaken = Array.isArray(prev.takenNames) ? prev.takenNames : [];
+      const existsInTaken = prevTaken.some(
         (n) => n.toLowerCase() === charNameTrimmed.toLowerCase()
       );
+      const nextChar = buildSafeCharacter({
+        ...prev.character,
+        name: charNameTrimmed
+      });
+
+      const nextChildren =
+        prev.activeRole === 'child' && prev.activeChildId
+          ? (prev.children || []).map((ch) =>
+              ch.id === prev.activeChildId
+                ? {
+                    ...ch,
+                    label: charNameTrimmed,
+                    hasCharacter: true,
+                    character: nextChar
+                  }
+                : ch
+            )
+          : prev.children;
+
       return {
         ...prev,
-        character: {
-          ...prev.character,
-          name: charNameTrimmed
-        },
-        takenNames: existsInTaken ? prev.takenNames : [...prev.takenNames, charNameTrimmed],
+        hasCharacter: true,
+        character: nextChar,
+        children: nextChildren,
+        takenNames: existsInTaken ? prevTaken : [...prevTaken, charNameTrimmed],
         childHasCharacter: prev.activeRole === 'child' ? true : prev.childHasCharacter,
         view: 'board'
       };
@@ -339,9 +509,13 @@ export default function LandingPage({
   const handleLogout = () => {
     onHideBanner();
     setLoginRoute('player');
+    setLoginEmail('');
+    setLoginPassword('');
+    setChildInviteInput('');
     updateState((prev) => ({
       ...prev,
       activeRole: null,
+      activeChildId: null,
       view: 'login'
     }));
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -385,6 +559,35 @@ export default function LandingPage({
           )}
 
           <main className={`entry-card${isBoardView ? ' cabin-mode' : ''}`} id="entryCard">
+            {banner && (
+              <div
+                className={`alert-strip ${banner.isErr ? 'err' : 'ok'}`}
+                role="status"
+                style={{
+                  position: 'sticky',
+                  top: '0.4rem',
+                  zIndex: 40,
+                  marginBottom: '0.65rem',
+                  marginTop: 0
+                }}
+              >
+                <span>{banner.text}</span>
+                <button
+                  type="button"
+                  onClick={onHideBanner}
+                  style={{
+                    border: 0,
+                    background: 'transparent',
+                    fontWeight: 900,
+                    cursor: 'pointer',
+                    color: 'inherit'
+                  }}
+                >
+                  ✕
+                </button>
+              </div>
+            )}
+
             {showAuthTabs && (
               <div className="auth-tabs" role="tablist" aria-label="Cambiar entre registrarse e iniciar sesión">
                 <button
@@ -402,6 +605,9 @@ export default function LandingPage({
                   type="button"
                   onClick={() => {
                     onHideBanner();
+                    setLoginEmail('');
+                    setLoginPassword('');
+                    setChildInviteInput('');
                     updateState((prev) => ({ ...prev, view: 'login' }));
                   }}
                   className={`auth-tab-btn${appState.view === 'login' ? ' active' : ''}`}
@@ -609,7 +815,7 @@ export default function LandingPage({
                           <strong>Persona normal que quiere cumplir sus metas diarias</strong>
                           <br />
                           <small style={{ color: 'var(--ink-soft)', fontWeight: 700 }}>
-                            Al entrar como jugador crearás tu personaje y tendrás control total sobre tus misiones, tienda, inventario y recompensas.
+                            Crea tu personaje y ten control total sobre tus misiones, tienda, inventario y recompensas.
                           </small>
                         </span>
                       </button>
@@ -627,7 +833,7 @@ export default function LandingPage({
                           <strong>Padre de familia</strong>
                           <br />
                           <small style={{ color: 'var(--ink-soft)', fontWeight: 700 }}>
-                            Gestiona misiones con dificultad automática y usa un único código de vinculación para tu hijo/a.
+                            Gestiona misiones con dificultad automática y crea perfiles con códigos únicos para cada hijo.
                           </small>
                         </span>
                       </button>
@@ -646,7 +852,7 @@ export default function LandingPage({
                         >
                           <div>
                             <div style={{ fontSize: '0.8rem', fontWeight: 700 }}>
-                              Código único de vinculación familiar:
+                              Identificador familiar base:
                             </div>
                             <div
                               style={{
@@ -656,7 +862,7 @@ export default function LandingPage({
                                 marginTop: '0.15rem'
                               }}
                             >
-                              Tu hijo/a entrará con este único código y creará su personaje como primer paso.
+                              Al entrar como Padre de Familia podrás agregar uno o más hijos y generar un código largo único para cada uno.
                             </div>
                           </div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem' }}>
@@ -684,7 +890,7 @@ export default function LandingPage({
                 <h2 className="card-title pixel-title">INICIA SESIÓN</h2>
                 <p className="card-sub">Elige cómo quieres entrar hoy:</p>
 
-                <div className="login-route-grid">
+                <div className="login-route-grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))' }}>
                   <button
                     type="button"
                     onClick={() => {
@@ -693,11 +899,11 @@ export default function LandingPage({
                     }}
                     className={`route-card-btn${loginRoute === 'player' ? ' active' : ''}`}
                   >
-                    <span style={{ fontSize: '1.45rem', lineHeight: 1 }}>⚔️</span>
+                    <span style={{ fontSize: '1.35rem', lineHeight: 1 }}>⚔️</span>
                     <span>
-                      <strong style={{ fontSize: '0.88rem', display: 'block' }}>Jugador o Hijo/a</strong>
+                      <strong style={{ fontSize: '0.86rem', display: 'block' }}>Jugador</strong>
                       <small style={{ color: 'var(--ink-soft)', fontWeight: 700 }}>
-                        Crea o usa tu héroe y cumple misiones.
+                        Tu héroe, tienda, inventario y misiones.
                       </small>
                     </span>
                   </button>
@@ -710,89 +916,79 @@ export default function LandingPage({
                     }}
                     className={`route-card-btn${loginRoute === 'parent' ? ' active' : ''}`}
                   >
-                    <span style={{ fontSize: '1.45rem', lineHeight: 1 }}>🏡</span>
+                    <span style={{ fontSize: '1.35rem', lineHeight: 1 }}>🏡</span>
                     <span>
-                      <strong style={{ fontSize: '0.88rem', display: 'block' }}>Padre de Familia</strong>
+                      <strong style={{ fontSize: '0.86rem', display: 'block' }}>Padre de Familia</strong>
                       <small style={{ color: 'var(--ink-soft)', fontWeight: 700 }}>
-                        Gestiona misiones, dificultad y código familiar.
+                        Gestiona misiones y perfiles de tus hijos.
+                      </small>
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onHideBanner();
+                      setLoginRoute('child');
+                    }}
+                    className={`route-card-btn${loginRoute === 'child' ? ' active' : ''}`}
+                  >
+                    <span style={{ fontSize: '1.35rem', lineHeight: 1 }}>🌱</span>
+                    <span>
+                      <strong style={{ fontSize: '0.86rem', display: 'block' }}>Acceso Hijo/a</strong>
+                      <small style={{ color: 'var(--ink-soft)', fontWeight: 700 }}>
+                        Entra con tu código único de hijo.
                       </small>
                     </span>
                   </button>
                 </div>
 
-                <div className="two-col" style={{ marginBottom: '0.75rem' }}>
-                  <div>
-                    <label htmlFor="loginEmailInput" className="lbl">
-                      Correo electrónico
+                {loginRoute === 'child' ? (
+                  <div style={{ marginBottom: '0.75rem' }}>
+                    <label htmlFor="childInviteCodeInput" className="lbl">
+                      Código único de hijo/a
                     </label>
                     <input
-                      id="loginEmailInput"
-                      type="email"
-                      value={loginEmail}
-                      onChange={(e) => setLoginEmail(e.target.value)}
-                      placeholder="tu.correo@ejemplo.com"
-                      className="inp"
-                    />
-                  </div>
-                  <div>
-                    <label htmlFor="loginPasswordInput" className="lbl">
-                      Contraseña
-                    </label>
-                    <input
-                      id="loginPasswordInput"
-                      type="password"
-                      value={loginPassword}
-                      onChange={(e) => setLoginPassword(e.target.value)}
-                      placeholder="Mínimo 6 caracteres"
-                      className="inp"
-                    />
-                  </div>
-                </div>
-
-                {loginRoute === 'player' && (
-                  <div
-                    style={{
-                      marginBottom: '0.85rem',
-                      padding: '0.65rem 0.8rem',
-                      borderRadius: '14px',
-                      background: 'rgba(255, 255, 255, 0.78)',
-                      border: '1.5px solid rgba(34, 38, 61, 0.12)'
-                    }}
-                  >
-                    <div
-                      style={{
-                        display: 'flex',
-                        flexWrap: 'wrap',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        gap: '0.4rem',
-                        marginBottom: '0.35rem'
-                      }}
-                    >
-                      <label htmlFor="loginFamilyCodeInput" className="lbl" style={{ marginBottom: 0 }}>
-                        ¿Eres hijo/a vinculado? Código familiar único (opcional para jugador normal)
-                      </label>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setLoginFamilyCode(appState.familyLinkCode);
-                          onShowBanner(`Código único ${appState.familyLinkCode} listo.`);
-                        }}
-                        className="btn-ghost"
-                        style={{ padding: '0.25rem 0.6rem', fontSize: '0.72rem' }}
-                      >
-                        Usar código
-                      </button>
-                    </div>
-                    <input
-                      id="loginFamilyCodeInput"
+                      id="childInviteCodeInput"
                       type="text"
-                      value={loginFamilyCode}
-                      onChange={(e) => setLoginFamilyCode(e.target.value)}
-                      placeholder="Ej. DL-4829"
+                      value={childInviteInput}
+                      onChange={(e) => setChildInviteInput(e.target.value)}
+                      placeholder="Pega aquí tu código (ej. DL-XXXX-XXXX-XXXX)"
                       className="inp pixel-title"
-                      style={{ fontSize: '0.76rem', padding: '0.48rem 0.72rem' }}
+                      style={{ fontSize: '0.76rem', letterSpacing: '0.06em' }}
+                      autoComplete="off"
                     />
+                  </div>
+                ) : (
+                  <div className="two-col" style={{ marginBottom: '0.75rem' }}>
+                    <div>
+                      <label htmlFor="loginEmailInput" className="lbl">
+                        Correo electrónico
+                      </label>
+                      <input
+                        id="loginEmailInput"
+                        type="email"
+                        value={loginEmail}
+                        onChange={(e) => setLoginEmail(e.target.value)}
+                        placeholder="tu.correo@ejemplo.com"
+                        className="inp"
+                        autoComplete="off"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="loginPasswordInput" className="lbl">
+                        Contraseña
+                      </label>
+                      <input
+                        id="loginPasswordInput"
+                        type="password"
+                        value={loginPassword}
+                        onChange={(e) => setLoginPassword(e.target.value)}
+                        placeholder="Mínimo 6 caracteres"
+                        className="inp"
+                        autoComplete="new-password"
+                      />
+                    </div>
                   </div>
                 )}
 
@@ -806,9 +1002,11 @@ export default function LandingPage({
                   }}
                 >
                   <span style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--ink-soft)' }}>
-                    {loginRoute === 'player'
-                      ? 'Entrarás como jugador o hijo/a vinculado.'
-                      : 'Entrarás como padre de familia para gestionar misiones y código.'}
+                    {loginRoute === 'child'
+                      ? 'Solo podrás ver y marcar tus misiones y usar tu perfil de hijo.'
+                      : loginRoute === 'player'
+                        ? 'Entrarás a tu cuenta de jugador.'
+                        : 'Entrarás a tu panel de padre de familia.'}
                   </span>
                   <button type="button" onClick={handleLoginSubmit} className="btn-primary-mint">
                     ENTRAR →
@@ -836,7 +1034,12 @@ export default function LandingPage({
                     type="button"
                     onClick={() => {
                       onHideBanner();
-                      updateState((prev) => ({ ...prev, view: 'login', activeRole: null }));
+                      updateState((prev) => ({
+                        ...prev,
+                        view: 'login',
+                        activeRole: null,
+                        activeChildId: null
+                      }));
                     }}
                     className="btn-ghost"
                   >
@@ -852,14 +1055,14 @@ export default function LandingPage({
                 <div className="creator-layout">
                   <div className="avatar-stage">
                     <ChibiAvatarCanvas
-                      character={appState.character}
-                      equipped={appState.equipped}
+                      character={safeCharacter}
+                      equipped={safeEquipped}
                       width={96}
                       height={96}
                       style={{ width: '96px', height: '96px' }}
                     />
                     <div className="pixel-title" style={{ fontSize: '0.78rem', marginTop: '0.45rem' }}>
-                      {(appState.character.name || 'HÉROE').toUpperCase()}
+                      {(safeCharacter.name || 'HÉROE').toUpperCase()}
                     </div>
                     <div
                       style={{
@@ -869,7 +1072,7 @@ export default function LandingPage({
                         marginTop: '0.16rem'
                       }}
                     >
-                      {`${appState.character.gender === 'girl' ? 'Niña' : 'Niño'} · ${activeHairObj.label}`}
+                      {`${safeCharacter.gender === 'girl' ? 'Niña' : 'Niño'} · ${activeHairObj.label}`}
                     </div>
                     <div
                       style={{
@@ -879,14 +1082,14 @@ export default function LandingPage({
                         marginTop: '0.14rem'
                       }}
                     >
-                      {`${appState.character.eyeLabel || 'Café'} · ${
-                        appState.character.accessory === 'glasses'
+                      {`${safeCharacter.eyeLabel || 'Café'} · ${
+                        safeCharacter.accessory === 'glasses'
                           ? 'Gafas Redondas'
-                          : appState.character.accessory === 'star_hat'
+                          : safeCharacter.accessory === 'star_hat'
                             ? 'Gorro Estrellado'
-                            : appState.character.accessory === 'headband'
+                            : safeCharacter.accessory === 'headband'
                               ? 'Vincha / Lazo'
-                              : appState.character.accessory === 'scarf'
+                              : safeCharacter.accessory === 'scarf'
                                 ? 'Bufanda Cozy'
                                 : 'Sin accesorios'
                       }`}
@@ -902,13 +1105,8 @@ export default function LandingPage({
                         id="charNameInput"
                         type="text"
                         maxLength={16}
-                        value={appState.character.name}
-                        onChange={(e) =>
-                          updateState((prev) => ({
-                            ...prev,
-                            character: { ...prev.character, name: e.target.value }
-                          }))
-                        }
+                        value={safeCharacter.name}
+                        onChange={(e) => updateCharacterField({ name: e.target.value })}
                         placeholder="Ej. Ari, Valen, Leo..."
                         className="inp"
                       />
@@ -919,13 +1117,7 @@ export default function LandingPage({
                           <span>El nombre &ldquo;{charNameTrimmed}&rdquo; ya está ocupado.</span>
                           <button
                             type="button"
-                            onClick={() => {
-                              const sug = suggestName(charNameTrimmed);
-                              updateState((prev) => ({
-                                ...prev,
-                                character: { ...prev.character, name: sug }
-                              }));
-                            }}
+                            onClick={() => updateCharacterField({ name: suggestName(charNameTrimmed) })}
                             className="suggest-chip"
                           >
                             {`Usar "${suggestName(charNameTrimmed)}"`}
@@ -942,16 +1134,12 @@ export default function LandingPage({
                         <button
                           type="button"
                           onClick={() =>
-                            updateState((prev) => ({
-                              ...prev,
-                              character: {
-                                ...prev.character,
-                                gender: 'boy',
-                                hairStyle: 'boy_classic'
-                              }
-                            }))
+                            updateCharacterField({
+                              gender: 'boy',
+                              hairStyle: 'boy_classic'
+                            })
                           }
-                          className={`choice-btn${appState.character.gender === 'boy' ? ' active' : ''}`}
+                          className={`choice-btn${safeCharacter.gender === 'boy' ? ' active' : ''}`}
                           style={{ padding: '0.52rem 0.72rem' }}
                         >
                           <span>🧒</span>
@@ -960,16 +1148,12 @@ export default function LandingPage({
                         <button
                           type="button"
                           onClick={() =>
-                            updateState((prev) => ({
-                              ...prev,
-                              character: {
-                                ...prev.character,
-                                gender: 'girl',
-                                hairStyle: 'girl_twintails'
-                              }
-                            }))
+                            updateCharacterField({
+                              gender: 'girl',
+                              hairStyle: 'girl_twintails'
+                            })
                           }
-                          className={`choice-btn${appState.character.gender === 'girl' ? ' active' : ''}`}
+                          className={`choice-btn${safeCharacter.gender === 'girl' ? ' active' : ''}`}
                           style={{ padding: '0.52rem 0.72rem' }}
                         >
                           <span>👧</span>
@@ -980,7 +1164,7 @@ export default function LandingPage({
 
                     <div>
                       <span className="lbl">
-                        {appState.character.gender === 'girl'
+                        {safeCharacter.gender === 'girl'
                           ? 'Peinado de niña (4 opciones)'
                           : 'Peinado de niño (4 opciones)'}
                       </span>
@@ -989,12 +1173,7 @@ export default function LandingPage({
                           <button
                             key={item.id}
                             type="button"
-                            onClick={() =>
-                              updateState((prev) => ({
-                                ...prev,
-                                character: { ...prev.character, hairStyle: item.id }
-                              }))
-                            }
+                            onClick={() => updateCharacterField({ hairStyle: item.id })}
                             className={`hair-option-btn${
                               activeHairObj.id === item.id ? ' active' : ''
                             }`}
@@ -1012,13 +1191,8 @@ export default function LandingPage({
                           <button
                             key={skinHex}
                             type="button"
-                            onClick={() =>
-                              updateState((prev) => ({
-                                ...prev,
-                                character: { ...prev.character, skin: skinHex }
-                              }))
-                            }
-                            className={`swatch-btn${appState.character.skin === skinHex ? ' active' : ''}`}
+                            onClick={() => updateCharacterField({ skin: skinHex })}
+                            className={`swatch-btn${safeCharacter.skin === skinHex ? ' active' : ''}`}
                             style={{ background: skinHex }}
                             aria-label={skinHex}
                           />
@@ -1033,17 +1207,13 @@ export default function LandingPage({
                         </label>
                         <select
                           id="charHairColorSelect"
-                          value={appState.character.hairColor}
+                          value={safeCharacter.hairColor}
                           onChange={(e) => {
                             const opt = e.target.options[e.target.selectedIndex];
-                            updateState((prev) => ({
-                              ...prev,
-                              character: {
-                                ...prev.character,
-                                hairColor: e.target.value,
-                                hairLabel: opt.dataset.label || opt.text
-                              }
-                            }));
+                            updateCharacterField({
+                              hairColor: e.target.value,
+                              hairLabel: opt.dataset.label || opt.text
+                            });
                           }}
                           className="sel"
                         >
@@ -1071,17 +1241,13 @@ export default function LandingPage({
                         </label>
                         <select
                           id="charEyeColorSelect"
-                          value={appState.character.eyeColor}
+                          value={safeCharacter.eyeColor}
                           onChange={(e) => {
                             const opt = e.target.options[e.target.selectedIndex];
-                            updateState((prev) => ({
-                              ...prev,
-                              character: {
-                                ...prev.character,
-                                eyeColor: e.target.value,
-                                eyeLabel: opt.dataset.label || opt.text
-                              }
-                            }));
+                            updateCharacterField({
+                              eyeColor: e.target.value,
+                              eyeLabel: opt.dataset.label || opt.text
+                            });
                           }}
                           className="sel"
                         >
@@ -1110,13 +1276,8 @@ export default function LandingPage({
                       </label>
                       <select
                         id="charAccessorySelect"
-                        value={appState.character.accessory}
-                        onChange={(e) =>
-                          updateState((prev) => ({
-                            ...prev,
-                            character: { ...prev.character, accessory: e.target.value }
-                          }))
-                        }
+                        value={safeCharacter.accessory}
+                        onChange={(e) => updateCharacterField({ accessory: e.target.value })}
                         className="sel"
                       >
                         <option value="none">Sin accesorios</option>
@@ -1142,6 +1303,7 @@ export default function LandingPage({
                 appState={appState}
                 updateState={updateState}
                 onLogout={handleLogout}
+                onResetProgress={onResetProgress}
                 onShowBanner={onShowBanner}
                 onToast={onToast}
               />
@@ -1160,25 +1322,6 @@ export default function LandingPage({
               onClearStorage={onClearStorage}
               onExitAdminPanel={onExitAdminPanel}
             />
-
-            {banner && (
-              <div className={`alert-strip ${banner.isErr ? 'err' : 'ok'}`} role="status">
-                <span>{banner.text}</span>
-                <button
-                  type="button"
-                  onClick={onHideBanner}
-                  style={{
-                    border: 0,
-                    background: 'transparent',
-                    fontWeight: 900,
-                    cursor: 'pointer',
-                    color: 'inherit'
-                  }}
-                >
-                  ✕
-                </button>
-              </div>
-            )}
           </main>
         </div>
 
@@ -1310,7 +1453,7 @@ export default function LandingPage({
               <h3 className="earth-col-title">Metas Diarias y Familia</h3>
               <ul className="earth-bullets">
                 <li>Úsalo para tus metas personales o como padre de familia.</li>
-                <li>Vincula a tu hijo/a con el código único mientras gestionas las misiones.</li>
+                <li>Vincula a tus hijos y gestiona sus misiones con tranquilidad.</li>
               </ul>
             </div>
           </div>

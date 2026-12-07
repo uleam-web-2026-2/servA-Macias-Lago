@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/joho/godotenv"
@@ -14,6 +15,10 @@ type Config struct {
 	Puerto       string
 	TiempoEspera time.Duration
 	ClaveFirma   string
+	SMTPHost     string
+	SMTPPort     string
+	SMTPUser     string
+	SMTPPass     string
 }
 
 func Cargar() (Config, error) {
@@ -34,6 +39,19 @@ func Cargar() (Config, error) {
 	if c.Puerto == "" {
 		c.Puerto = "8080"
 	}
+
+	c.SMTPHost = strings.TrimSpace(os.Getenv("SMTP_HOST"))
+	if c.SMTPHost == "" {
+		c.SMTPHost = "smtp.gmail.com"
+	}
+
+	c.SMTPPort = strings.TrimSpace(os.Getenv("SMTP_PORT"))
+	if c.SMTPPort == "" {
+		c.SMTPPort = "587"
+	}
+
+	c.SMTPUser = strings.TrimSpace(os.Getenv("SMTP_USER"))
+	c.SMTPPass = strings.TrimSpace(os.Getenv("SMTP_PASS"))
 
 	segundos := os.Getenv("TIEMPO_ESPERA_SEGUNDOS")
 	if segundos == "" {

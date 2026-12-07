@@ -21,6 +21,7 @@ import (
 	"github.com/uleam-web-2026-2/servA-Macias-Lago/internal/misiones"
 	"github.com/uleam-web-2026-2/servA-Macias-Lago/internal/sesion"
 	"github.com/uleam-web-2026-2/servA-Macias-Lago/internal/transporte"
+	"github.com/uleam-web-2026-2/servA-Macias-Lago/internal/authcorreo"
 )
 
 const origenFront = "http://localhost:5173"
@@ -87,6 +88,14 @@ func main() {
 	tokens := sesion.NuevosTokens(cfg.ClaveFirma)
 	login := &sesion.Manejador{DB: db, Tokens: tokens}
 	r.With(httprate.LimitBy(5, time.Minute, porIP)).Post("/login", login.Login)
+	authCorreo := authcorreo.NuevoManejador(authcorreo.ConfigSMTP{
+	Host: cfg.SMTPHost,
+	Port: cfg.SMTPPort,
+	User: cfg.SMTPUser,
+	Pass: cfg.SMTPPass,
+	})
+	r.Post("/api/auth/send-code", authCorreo.EnviarCodigo)
+	r.Post("/api/auth/verify-code", authCorreo.VerificarCodigo)
 
 	conexion, err := db.DB()
 	if err != nil {

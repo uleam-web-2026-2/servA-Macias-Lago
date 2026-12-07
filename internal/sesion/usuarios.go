@@ -3,6 +3,7 @@ package sesion
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
@@ -15,10 +16,13 @@ const (
 )
 
 type Usuario struct {
-	ID        uint   `json:"id"`
-	Nombre    string `json:"nombre" gorm:"uniqueIndex"`
-	Rol       string `json:"rol"`
-	ClaveHash string `json:"-"`
+	ID             uint   `json:"id"`
+	Nombre         string `json:"nombre" gorm:"uniqueIndex"`
+	Rol            string `json:"rol"`
+	ClaveHash      string `json:"-"`
+	PerfilID       *uint  `json:"-" gorm:"uniqueIndex"`
+	Origen         string `json:"-"`
+	AceptaContacto bool   `json:"-"`
 }
 
 // Evita que choque con la tabla usuarios del juego en modelos.go
@@ -65,7 +69,7 @@ func (m *Manejador) Login(w http.ResponseWriter, r *http.Request) {
 	const noCoincide = "usuario o contraseña incorrectos"
 
 	var u Usuario
-	err := m.DB.Where("nombre = ?", pedido.Usuario).Limit(1).Find(&u).Error
+	err := m.DB.Where("nombre = ?", strings.ToLower(strings.TrimSpace(pedido.Usuario))).Limit(1).Find(&u).Error
 	if err != nil {
 		responder(w, http.StatusInternalServerError, "no se pudo leer")
 		return
@@ -73,6 +77,10 @@ func (m *Manejador) Login(w http.ResponseWriter, r *http.Request) {
 	if u.ID == 0 || bcrypt.CompareHashAndPassword(
 		[]byte(u.ClaveHash), []byte(pedido.Clave)) != nil {
 		responder(w, http.StatusUnauthorized, noCoincide)
+		return
+	}
+	if u.PerfilID == nil || *u.PerfilID == 0 {
+		responder(w, http.StatusUnauthorized, "la cuenta no tiene un perfil vinculado; contacte al administrador")
 		return
 	}
 	token, err := m.Tokens.Emitir(u)

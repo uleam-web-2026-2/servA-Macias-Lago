@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -51,6 +52,33 @@ type procesadorPagos struct {
 	dbPagos *sql.DB
 }
 
+func cargarDotEnv(rutas ...string) {
+	for _, ruta := range rutas {
+		f, err := os.Open(ruta)
+		if err != nil {
+			continue
+		}
+		sc := bufio.NewScanner(f)
+		for sc.Scan() {
+			linea := strings.TrimSpace(sc.Text())
+			if linea == "" || strings.HasPrefix(linea, "#") {
+				continue
+			}
+			k, v, ok := strings.Cut(linea, "=")
+			if !ok {
+				continue
+			}
+			k = strings.TrimSpace(k)
+			v = strings.Trim(strings.TrimSpace(v), `"'`)
+			if k != "" && os.Getenv(k) == "" {
+				_ = os.Setenv(k, v)
+			}
+		}
+		_ = sc.Err()
+		_ = f.Close()
+	}
+}
+
 func asegurarEsquemaPagos(ctx context.Context, db *sql.DB) error {
 	ddl, err := os.ReadFile("esquema.sql")
 	if err != nil {
@@ -62,16 +90,21 @@ func asegurarEsquemaPagos(ctx context.Context, db *sql.DB) error {
 
 func calcularCobro(p pedidoCobro) (estado string, montoCobrado int, motivo string) {
 	tarjetaLimpia := strings.ReplaceAll(strings.TrimSpace(p.Tarjeta), " ", "")
-	if len(tarjetaLimpia) < 4 {
-		return estadoRechazado, 0, "tarjeta invalida"
-	}
 	if p.Monto <= 0 {
 		return estadoRechazado, 0, "monto invalido"
 	}
 
+	switch tarjetaLimpia {
+	case "4000000000000002":
+		return estadoRechazado, 0, "tarjeta rechazada"
+	case "4242424242424242":
+		// tarjeta de simulacion aprobada
+	default:
+		return estadoRechazado, 0, "solo tarjetas de simulacion"
+	}
+
 	final := p.Monto
-	cupon := strings.ToUpper(strings.TrimSpace(p.Cupon))
-	if cupon == "BIENVENIDA10" {
+	if strings.EqualFold(strings.TrimSpace(p.Cupon), "BIENVENIDA10") {
 		final = final - (final * 10 / 100)
 		if final < 1 {
 			final = 1
@@ -139,10 +172,10 @@ func (pr *procesadorPagos) procesarPedido(ctx context.Context, p pedidoCobro) (c
 	}, false, nil
 }
 
-func reclamarSiguienteMensaje(ctx context.Context, dbCola *sql.DB, tema string) (mensajeCola, bool, error) {
+func procesarSiguienteMensaje(ctx context.Context, dbCola *sql.DB, proc *procesadorPagos) (bool, error) {
 	tx, err := dbCola.BeginTx(ctx, nil)
 	if err != nil {
-		return mensajeCola{}, false, err
+		return false, err
 	}
 	defer func() { _ = tx.Rollback() }()
 
@@ -154,12 +187,40 @@ func reclamarSiguienteMensaje(ctx context.Context, dbCola *sql.DB, tema string) 
 		ORDER BY id ASC
 		FOR UPDATE SKIP LOCKED
 		LIMIT 1
-	`, tema).Scan(&msg.ID, &msg.Cuerpo)
+	`, temaCobroPedido).Scan(&msg.ID, &msg.Cuerpo)
 	if errors.Is(err, sql.ErrNoRows) {
-		return mensajeCola{}, false, nil
+		return false, nil
 	}
 	if err != nil {
-		return mensajeCola{}, false, err
+		return false, err
+	}
+
+	var pedido pedidoCobro
+	if err := json.Unmarshal([]byte(msg.Cuerpo), &pedido); err != nil {
+		slog.Warn("mensaje cobro_pedido invalido", "id", msg.ID, "error", err)
+		if _, err := tx.ExecContext(ctx, `UPDATE cola.mensajes SET procesado_en = now() WHERE id = $1`, msg.ID); err != nil {
+			return false, err
+		}
+		return true, tx.Commit()
+	}
+
+	res, duplicado, err := proc.procesarPedido(ctx, pedido)
+	if err != nil {
+		return false, err
+	}
+	if duplicado {
+		slog.Info("cobro duplicado reemitido por idempotencia", "clave", pedido.Clave)
+	}
+
+	raw, err := json.Marshal(res)
+	if err != nil {
+		return false, err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO cola.mensajes (tema, cuerpo)
+		VALUES ($1, $2)
+	`, temaCobroResuelto, string(raw)); err != nil {
+		return false, err
 	}
 
 	if _, err := tx.ExecContext(ctx, `
@@ -167,25 +228,10 @@ func reclamarSiguienteMensaje(ctx context.Context, dbCola *sql.DB, tema string) 
 		SET procesado_en = now()
 		WHERE id = $1
 	`, msg.ID); err != nil {
-		return mensajeCola{}, false, err
+		return false, err
 	}
 
-	if err := tx.Commit(); err != nil {
-		return mensajeCola{}, false, err
-	}
-	return msg, true, nil
-}
-
-func publicarResuelto(ctx context.Context, dbCola *sql.DB, res cobroResuelto) error {
-	raw, err := json.Marshal(res)
-	if err != nil {
-		return err
-	}
-	_, err = dbCola.ExecContext(ctx, `
-		INSERT INTO cola.mensajes (tema, cuerpo)
-		VALUES ($1, $2)
-	`, temaCobroResuelto, string(raw))
-	return err
+	return true, tx.Commit()
 }
 
 func cicloCola(ctx context.Context, dbCola, dbPagos *sql.DB, intervalo time.Duration) {
@@ -198,33 +244,8 @@ func cicloCola(ctx context.Context, dbCola, dbPagos *sql.DB, intervalo time.Dura
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			msg, ok, err := reclamarSiguienteMensaje(ctx, dbCola, temaCobroPedido)
-			if err != nil {
-				slog.Error("error leyendo cola de cobro_pedido", "error", err)
-				continue
-			}
-			if !ok {
-				continue
-			}
-
-			var pedido pedidoCobro
-			if err := json.Unmarshal([]byte(msg.Cuerpo), &pedido); err != nil {
-				slog.Warn("mensaje cobro_pedido invalido", "id", msg.ID, "error", err)
-				continue
-			}
-
-			res, duplicado, err := proc.procesarPedido(ctx, pedido)
-			if err != nil {
-				slog.Error("error procesando cobro_pedido", "clave", pedido.Clave, "error", err)
-				continue
-			}
-			if duplicado {
-				slog.Info("cobro duplicado ignorado por idempotencia", "clave", pedido.Clave)
-				continue
-			}
-
-			if err := publicarResuelto(ctx, dbCola, res); err != nil {
-				slog.Error("error publicando cobro_resuelto", "clave", pedido.Clave, "error", err)
+			if _, err := procesarSiguienteMensaje(ctx, dbCola, proc); err != nil {
+				slog.Error("error procesando cola de cobro_pedido", "error", err)
 			}
 		}
 	}
@@ -239,9 +260,10 @@ func envOrDefault(clave, defecto string) string {
 
 func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+	cargarDotEnv("../.env", ".env")
 
-	urlPagos := envOrDefault("PAGOS_DATABASE_URL", "postgres://postgres:123456@localhost:5433/pagos?sslmode=disable")
-	urlCola := envOrDefault("COLA_DATABASE_URL", "postgres://pagos_cola:123456@localhost:5433/doublelevel_db?sslmode=disable")
+	urlPagos := envOrDefault("PAGOS_DATABASE_URL", "postgres://postgres:postgres@localhost:5433/pagos?sslmode=disable")
+	urlCola := envOrDefault("COLA_DATABASE_URL", "postgres://pagos_cola:cola123@localhost:5433/doublelevel_db?sslmode=disable")
 	puerto := envOrDefault("PAGOS_PUERTO", "8081")
 
 	dbPagos, err := sql.Open("pgx", urlPagos)

@@ -16,6 +16,10 @@ type Config struct {
 	ClaveFirma   string
 	TiempoIA     time.Duration
 	LimiteIA     int
+	SMTPHost     string
+	SMTPPort     string
+	SMTPUser     string
+	SMTPPass     string
 }
 
 func Cargar() (Config, error) {
@@ -57,5 +61,15 @@ func Cargar() (Config, error) {
 			return c, fmt.Errorf("LIMITE_IA_POR_HORA debe ser un entero de 1 a 20, llegó %q", v)
 		}
 	}
+	c.SMTPHost = os.Getenv("SMTP_HOST")
+	if c.SMTPHost == "" {
+		c.SMTPHost = "smtp.gmail.com"
+	}
+	c.SMTPPort = os.Getenv("SMTP_PORT")
+	if c.SMTPPort == "" {
+		c.SMTPPort = "587"
+	}
+	c.SMTPUser = os.Getenv("SMTP_USER")
+	c.SMTPPass = os.Getenv("SMTP_PASS")
 	return c, nil
 }

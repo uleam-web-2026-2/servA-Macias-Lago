@@ -47,11 +47,15 @@ func NuevosTokens(secreto string) *Tokens {
 // Emitir firma un token para el usuario que acaba de probar quién es.
 func (t *Tokens) Emitir(u Usuario) (string, error) {
 	ahora := time.Now()
+	id := u.ID // compatibilidad con las pruebas del Hito 2
+	if u.PerfilID != nil {
+		id = *u.PerfilID
+	}
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, datos{
 		Nombre: u.Nombre,
 		Rol:    u.Rol,
 		RegisteredClaims: jwt.RegisteredClaims{
-			Subject:   strconv.Itoa(int(u.ID)),
+			Subject:   strconv.Itoa(int(id)),
 			IssuedAt:  jwt.NewNumericDate(ahora),
 			ExpiresAt: jwt.NewNumericDate(ahora.Add(Duracion)),
 		},

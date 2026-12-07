@@ -17,6 +17,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/uleam-web-2026-2/servA-Macias-Lago/internal/asistente"
+	"github.com/uleam-web-2026-2/servA-Macias-Lago/internal/authcorreo"
 	"github.com/uleam-web-2026-2/servA-Macias-Lago/internal/cola"
 	"github.com/uleam-web-2026-2/servA-Macias-Lago/internal/config"
 	"github.com/uleam-web-2026-2/servA-Macias-Lago/internal/herramientas"
@@ -66,6 +67,9 @@ func main() {
 		if err := sesion.Sembrar(db); err != nil {
 			log.Fatal("no se pudieron sembrar los usuarios de sesión: ", err)
 		}
+		if err := authcorreo.VincularSemillas(db); err != nil {
+			log.Fatal("no se pudieron vincular las semillas: ", err)
+		}
 		log.Println("migraciones y semillas completadas")
 		return
 	}
@@ -91,6 +95,16 @@ func main() {
 	login := &sesion.Manejador{DB: db, Tokens: tokens}
 	r.With(httprate.LimitBy(5, time.Minute, porIP)).Post("/login", login.Login)
 
+	authCorreo := authcorreo.NuevoManejador(db, authcorreo.ConfigSMTP{
+		Host: cfg.SMTPHost,
+		Port: cfg.SMTPPort,
+		User: cfg.SMTPUser,
+		Pass: cfg.SMTPPass,
+	}, cfg.TiempoEspera)
+	r.Post("/api/auth/send-code", authCorreo.EnviarCodigo)
+	r.Post("/api/auth/verify-code", authCorreo.VerificarCodigo)
+	r.Post("/api/auth/register", authCorreo.Registrar)
+
 	conexion, err := db.DB()
 	if err != nil {
 		log.Fatal("no se pudo obtener la conexión: ", err)
@@ -106,15 +120,16 @@ func main() {
 
 	(&misiones.Manejador{Servicio: servicio}).Rutas(r, tokens)
 	(&transporte.PagosHTTP{Servicio: servicio}).Rutas(r, tokens.Autenticar)
-	modeloIA, err := modelos.Elegir(os.Getenv)
-	if err != nil {
-		log.Fatal("configuración IA: ", err)
-	}
-	ayudante := asistente.Nuevo(modeloIA, servicio.ListarPaquetes, cfg.TiempoIA)
-	(&transporte.Asistente{Asistente: ayudante, Limite: cfg.LimiteIA}).Rutas(r, tokens)
-	r.Handle("/mcp", herramientas.Manejador(herramientas.Nuevo(servicio), tokens))
 	(&transporte.GraphQL{Servicio: servicio}).Rutas(r, tokens)
+	r.Handle("/mcp", herramientas.Manejador(herramientas.Nuevo(servicio), tokens))
 	r.Get("/ws", avisos.Conectar)
+
+	if modeloIA, err := modelos.Elegir(os.Getenv); err == nil {
+		asist := asistente.Nuevo(modeloIA, servicio.ListarPaquetes, 15*time.Second)
+		(&transporte.Asistente{Asistente: asist, Limite: 20}).Rutas(r, tokens)
+	} else {
+		slog.Warn("asistente IA desactivado", "error", err)
+	}
 
 	go cola.Escuchar(context.Background(), conexion, misiones.TemaCobroResuelto, 2*time.Second, transporte.AtenderCobros(servicio))
 

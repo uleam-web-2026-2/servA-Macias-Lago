@@ -27,7 +27,12 @@ import (
 	"github.com/uleam-web-2026-2/servA-Macias-Lago/internal/transporte"
 )
 
-const origenFront = "http://localhost:5173"
+func obtenerOrigenFront() string {
+	if o := os.Getenv("ORIGEN_PERMITIDO"); o != "" {
+		return o
+	}
+	return "http://localhost:5173"
+}
 
 func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
@@ -75,6 +80,7 @@ func main() {
 	}
 
 	r := chi.NewRouter()
+	origenFront := obtenerOrigenFront()
 
 	r.Use(cors.Handler(cors.Options{
 		AllowedOrigins: []string{origenFront},
@@ -154,10 +160,21 @@ CREATE TABLE IF NOT EXISTS cola.mensajes (
 	creado_en TIMESTAMPTZ NOT NULL DEFAULT now(),
 	procesado_en TIMESTAMPTZ
 );
-GRANT USAGE ON SCHEMA cola TO postgres, pagos_cola;
-GRANT SELECT, INSERT, UPDATE ON TABLE cola.mensajes TO postgres, pagos_cola;
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA cola TO postgres, pagos_cola;
+DO $$
+BEGIN
+	IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'postgres') THEN
+		GRANT USAGE ON SCHEMA cola TO postgres;
+		GRANT SELECT, INSERT, UPDATE ON TABLE cola.mensajes TO postgres;
+		GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA cola TO postgres;
+	END IF;
+	IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'pagos_cola') THEN
+		GRANT USAGE ON SCHEMA cola TO pagos_cola;
+		GRANT SELECT, INSERT, UPDATE ON TABLE cola.mensajes TO pagos_cola;
+		GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA cola TO pagos_cola;
+	END IF;
+END $$;
 `
+
 	return db.Exec(sqlStmt).Error
 }
 

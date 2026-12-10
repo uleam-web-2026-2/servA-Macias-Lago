@@ -8,6 +8,7 @@ import {
 import ChibiAvatarCanvas from '../components/ChibiAvatarCanvas';
 import HeroCabinPage from './HeroCabinPage';
 import AdminModalAndPanel from '../components/AdminModalAndPanel';
+const API_URL = import.meta.env.VITE_API_URL || '';
 
 function validateEmailFormat(value) {
   const v = value.trim().toLowerCase();
@@ -146,7 +147,7 @@ export default function LandingPage({
 
     setSendingCode(true);
     try {
-      const res = await fetch('/api/auth/send-code', {
+      const res = await fetch(`${API_URL}/api/auth/send-code`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: cleanMail })
@@ -182,7 +183,7 @@ export default function LandingPage({
 
     setVerifyingCode(true);
     try {
-      const res = await fetch('/api/auth/verify-code', {
+      const res = await fetch(`${API_URL}/api/auth/verify-code`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: appState.email || regEmail.trim(), code })

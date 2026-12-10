@@ -8,10 +8,10 @@
 ## Capturas de respaldo
 
 ### 1. Perfil y publicación en TikTok
-![Perfil TikTok](./perfil_tiktok.png)
+![Perfil TikTok](./capturas/perfil_tiktok.png)
 
 ### 2. Video publicado y métricas
-![Video TikTok](./video_tiktok.png)
+![Video TikTok](./capturas/video_tiktok.png)
 
 ### 3. Cloudflare Web Analytics
-![Cloudflare Web Analytics](./cloudflare_analytics.png)
+![Cloudflare Web Analytics](./capturas/cloudflare_analytics.png)

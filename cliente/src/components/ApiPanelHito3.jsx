@@ -271,7 +271,7 @@ export default function ApiPanelHito3({ onVolver }) {
               <input className="inp" style={{ maxWidth: 200 }} type="password" placeholder="Contraseña" value={clave} onChange={(e) => setClave(e.target.value)} />
               <button className="btn-primary-mint" type="submit">Entrar</button>
             </form>
-          ) : (
+          ) : rol !== 'admin' ? (
             <section style={{ marginBottom: 20 }}>
               <h3>Asistente IA de compras</h3>
               <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
@@ -291,6 +291,10 @@ export default function ApiPanelHito3({ onVolver }) {
                 <button className="btn-primary-mint" onClick={crearPago}>Registrar pedido</button>
               </div>
             </section>
+          ) : (
+            <p style={{ marginBottom: 16, fontWeight: 700 }}>
+              Panel de administrador: pasa pedidos pendientes a verificación o revisa los Reportes GraphQL.
+            </p>
           )}
 
           <h3>Paquetes de gemas</h3>
@@ -300,22 +304,30 @@ export default function ApiPanelHito3({ onVolver }) {
 
           {token && (
             <section style={{ marginTop: 18 }}>
-              <h3>Pago de prueba</h3>
-              <p>Aprobada: <code>4242 4242 4242 4242</code> | Rechazada: <code>4000 0000 0000 0002</code></p>
-              <div style={{ display: 'flex', gap: 8, margin: '8px 0' }}>
-                <input className="inp" value={tarjeta} onChange={(e) => setTarjeta(e.target.value)} placeholder="Tarjeta de prueba" />
-                <input className="inp" value={cupon} onChange={(e) => setCupon(e.target.value)} placeholder="Cupón (BIENVENIDA10)" />
-              </div>
-              {estadoCobro && <p><strong>{estadoCobro}</strong></p>}
+              {rol !== 'admin' && (
+                <>
+                  <h3>Pago de prueba</h3>
+                  <p>Aprobada: <code>4242 4242 4242 4242</code> | Rechazada: <code>4000 0000 0000 0002</code></p>
+                  <div style={{ display: 'flex', gap: 8, margin: '8px 0' }}>
+                    <input className="inp" value={tarjeta} onChange={(e) => setTarjeta(e.target.value)} placeholder="Tarjeta de prueba" />
+                    <input className="inp" value={cupon} onChange={(e) => setCupon(e.target.value)} placeholder="Cupón (BIENVENIDA10)" />
+                  </div>
+                  {estadoCobro && <p><strong>{estadoCobro}</strong></p>}
+                </>
+              )}
 
-              <h3>Pagos registrados</h3>
+              <h3>{rol === 'admin' ? 'Todos los pagos registrados (Admin)' : 'Mis pagos registrados'}</h3>
               {pagos.length === 0 ? <p>No hay registros disponibles.</p> : (
                 <ul>
                   {pagos.map((p) => (
                     <li key={p.id} style={{ marginBottom: 8 }}>
                       Pago #{p.id} — Paquete {p.paquete_gemas_id} — ${p.monto} — Estado: <strong>{p.estado}</strong>{' '}
-                      {p.estado === 'pago_por_verificar' && <button className="btn-primary-mint" onClick={() => pagarConTarjeta(p.id)}>Pagar ahora</button>}{' '}
-                      {rol === 'admin' && p.estado === 'pendiente' && <button className="btn-ghost" onClick={() => cambiarEstado(p.id, 'pago_por_verificar')}>Pasar a verificación</button>}
+                      {rol !== 'admin' && p.estado === 'pago_por_verificar' && (
+                        <button className="btn-primary-mint" onClick={() => pagarConTarjeta(p.id)}>Pagar ahora</button>
+                      )}{' '}
+                      {rol === 'admin' && p.estado === 'pendiente' && (
+                        <button className="btn-ghost" onClick={() => cambiarEstado(p.id, 'pago_por_verificar')}>Pasar a verificación</button>
+                      )}
                     </li>
                   ))}
                 </ul>

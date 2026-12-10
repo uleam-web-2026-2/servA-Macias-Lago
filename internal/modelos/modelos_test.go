@@ -77,7 +77,7 @@ func TestGeminiConClaveMalaDevuelveElError(t *testing.T) {
 
 const respuestaGroq = `{
   "id": "chatcmpl-f51b2cd2-bef7-417e-964e-a08f0b513c22", "object": "chat.completion", "created": 1764000000,
-  "model": "llama-3.3-70b-versatile",
+  "model": "openai/gpt-oss-120b",
   "choices": [{"index": 0, "message": {"role": "assistant",
     "content": "{\"entendido\": true, \"cancha_id\": 1, \"inicio\": \"2026-11-28T18:00\", \"horas\": 1}"},
     "logprobs": null, "finish_reason": "stop"}],
@@ -103,14 +103,14 @@ func TestGroqArmaLaPeticionYLeeLaRespuesta(t *testing.T) {
 			ResponseFormat struct{ Type string } `json:"response_format"`
 		}
 		json.NewDecoder(r.Body).Decode(&c)
-		if c.Model != "llama-3.3-70b-versatile" || len(c.Messages) != 2 || c.Messages[0].Role != "system" ||
+		if c.Model != "openai/gpt-oss-120b" || len(c.Messages) != 2 || c.Messages[0].Role != "system" ||
 			c.Messages[1].Content != "el sábado" || c.ResponseFormat.Type != "json_object" {
 			t.Errorf("cuerpo: %+v", c)
 		}
 		io.WriteString(w, respuestaGroq)
 	}))
 	defer srv.Close()
-	g := Groq{URL: srv.URL, Clave: "clave-de-prueba", Modelo: "llama-3.3-70b-versatile"}
+	g := Groq{URL: srv.URL, Clave: "clave-de-prueba", Modelo: "openai/gpt-oss-120b"}
 	texto, err := g.Completar(context.Background(), "instrucciones", "el sábado")
 	if err != nil || !strings.Contains(texto, `"cancha_id": 1`) {
 		t.Fatalf("texto %q, err %v", texto, err)
